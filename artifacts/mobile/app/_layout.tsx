@@ -16,6 +16,8 @@ import * as SplashScreen from 'expo-splash-screen';
 import { CartProvider } from '@/context/CartContext';
 import { ProductsProvider } from '@/context/ProductsContext';
 import { AdminProvider } from '@/context/AdminContext';
+import { SettingsProvider } from '@/context/SettingsContext';
+import { OffersProvider } from '@/context/OffersContext';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -55,13 +57,17 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <GestureHandlerRootView style={{ flex: 1 }}>
             <KeyboardProvider>
-              <AdminProvider>
-                <ProductsProvider>
-                  <CartProvider>
-                    <RootLayoutNav />
-                  </CartProvider>
-                </ProductsProvider>
-              </AdminProvider>
+              <SettingsProvider>
+                <OffersProvider>
+                  <AdminProvider>
+                    <ProductsProvider>
+                      <CartProvider>
+                        <RootLayoutNav />
+                      </CartProvider>
+                    </ProductsProvider>
+                  </AdminProvider>
+                </OffersProvider>
+              </SettingsProvider>
             </KeyboardProvider>
           </GestureHandlerRootView>
         </QueryClientProvider>

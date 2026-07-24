@@ -1,278 +1,216 @@
 import React, { useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TextInput,
-  TouchableOpacity,
-  Alert,
-  Linking,
-  Platform,
+  View, Text, ScrollView, TextInput, TouchableOpacity,
+  StyleSheet, Alert, Linking, ActivityIndicator,
 } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
-import * as Haptics from 'expo-haptics';
-import Header from '@/components/Header';
+import { Feather } from '@expo/vector-icons';
 import { useCart } from '@/context/CartContext';
-
-const WHATSAPP_NUMBER = '+917848827245';
+import { useSettings } from '@/context/SettingsContext';
+import { ordersApi } from '@/lib/api';
 
 export default function CheckoutScreen() {
-  const { items, totalAmount, clearCart } = useCart();
+  const router = useRouter();
   const insets = useSafeAreaInsets();
-  const bottomPad = Platform.OS === 'web' ? 34 : insets.bottom;
+  const { items, totalAmount, clearCart } = useCart();
+  const { settings } = useSettings();
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  const buildMessage = () => {
+  const whatsappNumber = (settings.whatsapp ?? '+917848827245').replace(/\D/g, '');
+
+  const handlePlaceOrder = async () => {
+    if (!name.trim() || !phone.trim() || !address.trim()) {
+      Alert.alert('Missing Details', 'Please fill in all fields to continue.');
+      return;
+    }
+    if (phone.replace(/\D/g, '').length < 10) {
+      Alert.alert('Invalid Phone', 'Please enter a valid 10-digit phone number.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      // Save order to database
+      const orderItems = items.map((item) => ({
+        product: {
+          id: item.product.id,
+          name: item.product.name,
+          price: item.product.price,
+          unit: item.product.unit,
+          category: item.product.category,
+        },
+        quantity: item.quantity,
+      }));
+
+      await ordersApi.create({
+        customerName: name.trim(),
+        phone: phone.trim(),
+        address: address.trim(),
+        items: orderItems,
+        total: totalAmount,
+      });
+    } catch (e) {
+      // Order save failed — still send on WhatsApp
+      console.warn('Failed to save order to DB:', e);
+    }
+
+    // Build WhatsApp message
     const itemLines = items
-      .map((i) => `• ${i.product.name} x${i.quantity} = ₹${i.product.price * i.quantity}`)
+      .map((i) => `• ${i.product.name} (${i.product.unit}) x${i.quantity} — ₹${(i.product.price * i.quantity).toFixed(0)}`)
       .join('\n');
 
-    return (
-      `🛒 *New Order - Khandelwal Super Mart*\n\n` +
-      `👤 Name: ${name.trim()}\n` +
-      `📱 Phone: ${phone.trim()}\n` +
-      `🏠 Address: ${address.trim()}\n\n` +
-      `*Order Details:*\n${itemLines}\n\n` +
-      `*Order Total: ₹${totalAmount}*\n\n` +
-      `Please confirm my order. Thank you! 🙏`
-    );
+    const message = [
+      `🛒 *New Order — ${settings.store_name}*`,
+      '',
+      `*Customer:* ${name.trim()}`,
+      `*Phone:* ${phone.trim()}`,
+      `*Address:* ${address.trim()}`,
+      '',
+      '*Items:*',
+      itemLines,
+      '',
+      `*Total: ₹${totalAmount.toFixed(0)}*`,
+      '',
+      '_Order placed via the KSM app_',
+    ].join('\n');
+
+    const url = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`;
+
+    setLoading(false);
+    await clearCart();
+    await Linking.openURL(url);
+    router.replace('/(tabs)');
   };
-
-  const handleOrder = async () => {
-    if (!name.trim()) {
-      Alert.alert('Required', 'Please enter your name');
-      return;
-    }
-    if (!phone.trim() || phone.trim().length < 10) {
-      Alert.alert('Required', 'Please enter a valid phone number');
-      return;
-    }
-    if (!address.trim()) {
-      Alert.alert('Required', 'Please enter your delivery address');
-      return;
-    }
-
-    setSending(true);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
-    const message = buildMessage();
-    const url = `https://wa.me/${WHATSAPP_NUMBER.replace('+', '')}?text=${encodeURIComponent(message)}`;
-
-    try {
-      const canOpen = await Linking.canOpenURL(url);
-      if (!canOpen) {
-        Alert.alert('WhatsApp not found', 'Please install WhatsApp to place an order.');
-        setSending(false);
-        return;
-      }
-      await Linking.openURL(url);
-      clearCart();
-      setTimeout(() => {
-        router.replace('/(tabs)/products');
-      }, 500);
-    } catch {
-      Alert.alert('Error', 'Could not open WhatsApp. Please try again.');
-    } finally {
-      setSending(false);
-    }
-  };
-
-  if (items.length === 0) {
-    return (
-      <View style={styles.container}>
-        <Header title="Place Order" showBack />
-        <View style={styles.emptyState}>
-          <Feather name="shopping-cart" size={56} color="#D0DFFF" />
-          <Text style={styles.emptyTitle}>Cart is empty</Text>
-          <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
-            <Text style={styles.backBtnText}>Go Back</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
 
   return (
-    <View style={styles.container}>
-      <Header title="Place Order" showBack />
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: bottomPad + 100 }}
-        keyboardShouldPersistTaps="handled"
-      >
+    <View style={[styles.container, { paddingTop: insets.top }]}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <Feather name="arrow-left" size={22} color="#fff" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Checkout</Text>
+        <View style={{ width: 40 }} />
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {/* Order Summary */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Order Summary</Text>
           {items.map((item) => (
-            <View key={item.product.id} style={styles.orderItem}>
-              <Text style={styles.orderItemName} numberOfLines={1}>
-                {item.product.name}
+            <View key={item.product.id} style={styles.summaryRow}>
+              <Text style={styles.summaryName} numberOfLines={1}>
+                {item.product.name} × {item.quantity}
               </Text>
-              <Text style={styles.orderItemQty}>x{item.quantity}</Text>
-              <Text style={styles.orderItemPrice}>₹{item.product.price * item.quantity}</Text>
+              <Text style={styles.summaryPrice}>₹{(item.product.price * item.quantity).toFixed(0)}</Text>
             </View>
           ))}
           <View style={styles.divider} />
-          <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>Total Amount</Text>
-            <Text style={styles.totalValue}>₹{totalAmount}</Text>
+          <View style={styles.summaryRow}>
+            <Text style={styles.totalLabel}>Total</Text>
+            <Text style={styles.totalAmount}>₹{totalAmount.toFixed(0)}</Text>
           </View>
         </View>
 
         {/* Delivery Details */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Your Details</Text>
-          <Text style={styles.hint}>
-            This information will be included in your WhatsApp order message.
-          </Text>
-
-          <Text style={styles.fieldLabel}>Full Name *</Text>
+          <Text style={styles.cardTitle}>Delivery Details</Text>
+          <Text style={styles.label}>Full Name</Text>
           <TextInput
             style={styles.input}
-            placeholder="Enter your name"
-            placeholderTextColor="#90A4AE"
+            placeholder="Your name"
             value={name}
             onChangeText={setName}
-            returnKeyType="next"
             autoCapitalize="words"
           />
-
-          <Text style={styles.fieldLabel}>Phone Number *</Text>
+          <Text style={styles.label}>Phone Number</Text>
           <TextInput
             style={styles.input}
-            placeholder="Enter 10-digit mobile number"
-            placeholderTextColor="#90A4AE"
+            placeholder="10-digit mobile number"
             value={phone}
             onChangeText={setPhone}
             keyboardType="phone-pad"
-            returnKeyType="next"
-            maxLength={13}
+            maxLength={15}
           />
-
-          <Text style={styles.fieldLabel}>Delivery Address *</Text>
+          <Text style={styles.label}>Delivery Address</Text>
           <TextInput
-            style={[styles.input, styles.textArea]}
-            placeholder="House no., Street, Area, City"
-            placeholderTextColor="#90A4AE"
+            style={[styles.input, styles.multiInput]}
+            placeholder="House no., street, area..."
             value={address}
             onChangeText={setAddress}
             multiline
             numberOfLines={3}
-            returnKeyType="done"
-            textAlignVertical="top"
           />
         </View>
 
-        {/* How it works */}
-        <View style={styles.infoBox}>
-          <Feather name="info" size={16} color="#1565C0" />
-          <Text style={styles.infoText}>
-            Tapping "Send via WhatsApp" will open WhatsApp with your order details pre-filled.
-            The store owner will confirm your order and arrange delivery.
+        <View style={styles.whatsappNote}>
+          <Feather name="message-circle" size={16} color="#25D366" />
+          <Text style={styles.whatsappNoteText}>
+            Your order will be sent on WhatsApp to {settings.store_name} for confirmation.
           </Text>
         </View>
-      </ScrollView>
 
-      {/* CTA */}
-      <View style={[styles.footer, { paddingBottom: bottomPad + 16 }]}>
         <TouchableOpacity
-          style={[styles.waBtn, sending && styles.waBtnDisabled]}
-          onPress={handleOrder}
-          disabled={sending}
-          activeOpacity={0.85}
+          style={[styles.placeBtn, loading && styles.placeBtnDisabled]}
+          onPress={handlePlaceOrder}
+          disabled={loading}
         >
-          <Feather name="message-circle" size={20} color="#fff" />
-          <Text style={styles.waBtnText}>
-            {sending ? 'Opening WhatsApp...' : 'Send Order via WhatsApp'}
-          </Text>
+          {loading ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <>
+              <Feather name="message-circle" size={18} color="#fff" />
+              <Text style={styles.placeBtnText}>Place Order via WhatsApp</Text>
+            </>
+          )}
         </TouchableOpacity>
-      </View>
+        <View style={{ height: 32 }} />
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F0F4FF' },
-  emptyState: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  emptyTitle: { fontSize: 20, fontFamily: 'Inter_700Bold', color: '#1A1A2E' },
-  backBtn: { backgroundColor: '#1565C0', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 10 },
-  backBtnText: { color: '#fff', fontFamily: 'Inter_600SemiBold', fontSize: 15 },
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    backgroundColor: '#1565C0', paddingHorizontal: 16, paddingVertical: 12,
+  },
+  backBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { fontSize: 17, fontFamily: 'Inter_700Bold', color: '#fff' },
+  content: { padding: 16, gap: 14 },
   card: {
-    backgroundColor: '#fff',
-    marginHorizontal: 16,
-    marginTop: 16,
-    borderRadius: 16,
-    padding: 18,
-    shadowColor: '#1565C0',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
+    backgroundColor: '#fff', borderRadius: 18, padding: 18,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2,
   },
-  cardTitle: { fontSize: 16, fontFamily: 'Inter_700Bold', color: '#1A1A2E', marginBottom: 14 },
-  orderItem: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  orderItemName: { flex: 1, fontSize: 14, fontFamily: 'Inter_400Regular', color: '#1A1A2E' },
-  orderItemQty: { fontSize: 13, fontFamily: 'Inter_500Medium', color: '#78909C', marginRight: 12 },
-  orderItemPrice: { fontSize: 14, fontFamily: 'Inter_600SemiBold', color: '#1565C0' },
-  divider: { height: 1, backgroundColor: '#F0F4FF', marginVertical: 10 },
-  totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  cardTitle: { fontSize: 15, fontFamily: 'Inter_700Bold', color: '#1A1A2E', marginBottom: 14 },
+  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  summaryName: { flex: 1, fontSize: 13, fontFamily: 'Inter_400Regular', color: '#37474F', marginRight: 8 },
+  summaryPrice: { fontSize: 13, fontFamily: 'Inter_600SemiBold', color: '#1A1A2E' },
+  divider: { height: 1, backgroundColor: '#EEF2FF', marginVertical: 10 },
   totalLabel: { fontSize: 15, fontFamily: 'Inter_700Bold', color: '#1A1A2E' },
-  totalValue: { fontSize: 18, fontFamily: 'Inter_700Bold', color: '#1565C0' },
-  hint: { fontSize: 13, fontFamily: 'Inter_400Regular', color: '#78909C', marginBottom: 14 },
-  fieldLabel: { fontSize: 13, fontFamily: 'Inter_600SemiBold', color: '#1A1A2E', marginBottom: 6 },
+  totalAmount: { fontSize: 17, fontFamily: 'Inter_700Bold', color: '#1565C0' },
+  label: { fontSize: 12, fontFamily: 'Inter_600SemiBold', color: '#546E7A', marginBottom: 6, marginTop: 12 },
   input: {
-    borderWidth: 1.5,
-    borderColor: '#D0DFFF',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 14,
-    fontFamily: 'Inter_400Regular',
-    color: '#1A1A2E',
-    backgroundColor: '#F8FAFF',
-    marginBottom: 14,
+    borderWidth: 1.5, borderColor: '#E0E8FF', borderRadius: 12,
+    paddingHorizontal: 14, paddingVertical: 10,
+    fontSize: 14, fontFamily: 'Inter_400Regular', color: '#1A1A2E', backgroundColor: '#FAFBFF',
   },
-  textArea: { height: 80, paddingTop: 12 },
-  infoBox: {
-    flexDirection: 'row',
-    gap: 10,
-    backgroundColor: '#E8F0FE',
-    marginHorizontal: 16,
-    marginTop: 14,
-    borderRadius: 12,
-    padding: 14,
-    alignItems: 'flex-start',
+  multiInput: { height: 80, textAlignVertical: 'top' },
+  whatsappNote: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
+    backgroundColor: '#E8F5E9', borderRadius: 12, padding: 12,
   },
-  infoText: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: 'Inter_400Regular',
-    color: '#1565C0',
-    lineHeight: 20,
+  whatsappNoteText: { flex: 1, fontSize: 12, fontFamily: 'Inter_400Regular', color: '#2E7D32' },
+  placeBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
+    backgroundColor: '#25D366', borderRadius: 16, paddingVertical: 16,
+    shadowColor: '#25D366', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.35, shadowRadius: 10, elevation: 5,
   },
-  footer: {
-    backgroundColor: '#fff',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#E3EAFF',
-  },
-  waBtn: {
-    backgroundColor: '#25D366',
-    borderRadius: 14,
-    paddingVertical: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  waBtnDisabled: { opacity: 0.7 },
-  waBtnText: { color: '#fff', fontSize: 16, fontFamily: 'Inter_700Bold' },
+  placeBtnDisabled: { opacity: 0.6 },
+  placeBtnText: { fontSize: 16, fontFamily: 'Inter_700Bold', color: '#fff' },
 });

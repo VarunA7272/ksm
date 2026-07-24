@@ -1,0 +1,2 @@
+- [KSM Architecture](ksm-architecture.md) — full-stack: Expo mobile + Express API server + Replit PostgreSQL; no auth for customers
+- [KSM Admin & DB](ksm-admin-db.md) — admin password in store_settings table; all UI text customisable via settings API

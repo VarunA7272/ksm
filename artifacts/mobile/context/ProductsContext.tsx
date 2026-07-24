@@ -1,89 +1,71 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Product, SEED_PRODUCTS } from '@/types';
-
-const PRODUCTS_KEY = '@khandelwal:products';
-
-const generateId = () =>
-  Date.now().toString() + Math.random().toString(36).substr(2, 9);
+import { productsApi, Product } from '@/lib/api';
 
 interface ProductsContextType {
   products: Product[];
   loading: boolean;
-  addProduct: (p: Omit<Product, 'id'>) => void;
-  updateProduct: (p: Product) => void;
-  deleteProduct: (id: string) => void;
+  error: string | null;
+  refresh: () => Promise<void>;
+  addProduct: (data: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>, password: string) => Promise<void>;
+  updateProduct: (id: string, data: Partial<Omit<Product, 'id'>>, password: string) => Promise<void>;
+  deleteProduct: (id: string, password: string) => Promise<void>;
   getProduct: (id: string) => Product | undefined;
 }
 
-const ProductsContext = createContext<ProductsContextType | null>(null);
+const ProductsContext = createContext<ProductsContextType>({
+  products: [],
+  loading: false,
+  error: null,
+  refresh: async () => {},
+  addProduct: async () => {},
+  updateProduct: async () => {},
+  deleteProduct: async () => {},
+  getProduct: () => undefined,
+});
 
 export function ProductsProvider({ children }: { children: React.ReactNode }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      setError(null);
+      const data = await productsApi.list();
+      setProducts(data);
+    } catch (e: any) {
+      setError(e.message ?? 'Failed to load products');
+    }
+  }, []);
 
   useEffect(() => {
-    AsyncStorage.getItem(PRODUCTS_KEY).then((data) => {
-      if (data) {
-        const parsed: Product[] = JSON.parse(data);
-        if (parsed.length > 0) {
-          setProducts(parsed);
-        } else {
-          seed();
-        }
-      } else {
-        seed();
-      }
-    }).finally(() => setLoading(false));
+    refresh().finally(() => setLoading(false));
+  }, [refresh]);
+
+  const addProduct = useCallback(async (data: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>, password: string) => {
+    const created = await productsApi.create(data, password);
+    setProducts((prev) => [...prev, created]);
   }, []);
 
-  const seed = () => {
-    const seeded = SEED_PRODUCTS.map((p) => ({ ...p, id: generateId() }));
-    setProducts(seeded);
-    AsyncStorage.setItem(PRODUCTS_KEY, JSON.stringify(seeded));
-  };
-
-  const persist = (newProducts: Product[]) => {
-    setProducts(newProducts);
-    AsyncStorage.setItem(PRODUCTS_KEY, JSON.stringify(newProducts));
-  };
-
-  const addProduct = useCallback((p: Omit<Product, 'id'>) => {
-    setProducts((prev) => {
-      const newProduct = { ...p, id: generateId() };
-      const updated = [...prev, newProduct];
-      AsyncStorage.setItem(PRODUCTS_KEY, JSON.stringify(updated));
-      return updated;
-    });
+  const updateProduct = useCallback(async (id: string, data: Partial<Omit<Product, 'id'>>, password: string) => {
+    const updated = await productsApi.update(id, data, password);
+    setProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
   }, []);
 
-  const updateProduct = useCallback((p: Product) => {
-    setProducts((prev) => {
-      const updated = prev.map((x) => (x.id === p.id ? p : x));
-      AsyncStorage.setItem(PRODUCTS_KEY, JSON.stringify(updated));
-      return updated;
-    });
-  }, []);
-
-  const deleteProduct = useCallback((id: string) => {
-    setProducts((prev) => {
-      const updated = prev.filter((x) => x.id !== id);
-      AsyncStorage.setItem(PRODUCTS_KEY, JSON.stringify(updated));
-      return updated;
-    });
+  const deleteProduct = useCallback(async (id: string, password: string) => {
+    await productsApi.delete(id, password);
+    setProducts((prev) => prev.filter((p) => p.id !== id));
   }, []);
 
   const getProduct = useCallback((id: string) => products.find((p) => p.id === id), [products]);
 
   return (
-    <ProductsContext.Provider value={{ products, loading, addProduct, updateProduct, deleteProduct, getProduct }}>
+    <ProductsContext.Provider value={{ products, loading, error, refresh, addProduct, updateProduct, deleteProduct, getProduct }}>
       {children}
     </ProductsContext.Provider>
   );
 }
 
 export function useProducts() {
-  const ctx = useContext(ProductsContext);
-  if (!ctx) throw new Error('useProducts must be used within ProductsProvider');
-  return ctx;
+  return useContext(ProductsContext);
 }
