@@ -1,5 +1,5 @@
 import { db } from "@workspace/db";
-import { productsTable, storeSettingsTable, DEFAULT_SETTINGS } from "@workspace/db/schema";
+import { productsTable, storeSettingsTable, categoriesTable, DEFAULT_SETTINGS } from "@workspace/db/schema";
 import { sql } from "drizzle-orm";
 
 const SEED_PRODUCTS = [
